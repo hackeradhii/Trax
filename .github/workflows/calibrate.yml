@@ -1,0 +1,29 @@
+name: Calibrate Trax
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 125
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r requirements.txt
+      - name: Inspect Sarvam usage and measure two fresh prompt pairs
+        env:
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: |
+          python3 harness.py --base HEAD --head HEAD --dataset suites/support.yaml --base-prompt prompts/support.txt --head-prompt prompts/friction.txt --calibrate --cap-inr 50 --timeout-seconds 7200
+      - name: Retain usage and trace evidence
+        if: ${{ always() && hashFiles('eval-output/report.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sarvam-calibration-${{ github.run_id }}
+          path: eval-output/
+      - if: ${{ always() && hashFiles('eval-output/comment.md') != '' }}
+        run: cat eval-output/comment.md >> "$GITHUB_STEP_SUMMARY"
