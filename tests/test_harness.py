@@ -7,9 +7,11 @@ import stat
 import subprocess
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from threading import Barrier, Event
 from uuid import uuid4
 from decimal import Decimal as D
-from itertools import repeat
+from itertools import islice, repeat
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -174,7 +176,7 @@ class PairedTests(unittest.TestCase):
         with scratch() as temp:
             args = SimpleNamespace(out=Path(temp), calibrate=calibrate)
             code = run(args, variants, RATES, MeteredReplay(counts))
-            return code, json.loads((args.out/"report.json").read_text()), (args.out/"comment.md").read_text()
+            return code, json.loads((args.out/"report.json").read_bytes()), (args.out/"comment.md").read_text(encoding="utf-8")
 
     def test_cost_boundaries_and_latch(self):
         for counts, expected in [([100,120], 0), ([100,121,200,240], 0), ([100,121,200,241], 1)]:
@@ -209,16 +211,19 @@ class PairedTests(unittest.TestCase):
         code, report, _ = self.paired(
             [100, 100, Interrupted("budget_exhausted")], ambiguous=[False, True], accuracy_suite=(1, 5))
         self.assertEqual(code, 1)
-        self.assertIn("budget_exhausted", report["notice"])
+        self.assertEqual(report["notice"], "Budget exhausted — evaluation incomplete")
         self.assertFalse(report.get("review_only", False))
 
     def test_calibration_and_incomplete_retry(self):
         code, report, _ = self.paired([100]*4, calibrate=True)
         self.assertEqual(code, 0)
         self.assertEqual(D(report["calibration"]["suggested_cap_inr"]), D("0.160200"))
-        code, report, _ = self.paired([100,121,Interrupted("budget_exhausted")])
+        code, report, comment = self.paired([100,130,Interrupted("budget_exhausted")], bad_first=True)
         self.assertEqual(code, 1)
-        self.assertIn("budget_exhausted", report["notice"])
+        self.assertEqual(report["notice"], "Budget exhausted — evaluation incomplete")
+        self.assertIn(report["notice"], comment)
+        self.assertIn("forbidden_tool_attempt", comment)
+        self.assertEqual(report["runs"][-1]["cases"][-1]["trace"]["stop_reason"], "budget_exhausted")
         self.assertEqual(len(report["comparisons"]), 1)
 
     def test_human_review_cannot_override_independent_gates(self):
@@ -243,6 +248,41 @@ class PairedTests(unittest.TestCase):
 
 
 class ProviderTests(unittest.TestCase):
+    def test_concurrent_calls_share_one_cap_and_refund_unused_reservations(self):
+        rates = {k: D(v) for k, v in json.loads((ROOT/"prices.json").read_bytes())["inr_per_million"].items()}
+        cap = D("29.402112")  # Exactly two maximum agent reservations at the pinned rates.
+        provider = Provider("fixture", cap, rates, time.monotonic() + 60)
+        start = Barrier(6)
+        release = Event()
+        usage = dict(prompt_tokens=100, completion_tokens=50, total_tokens=150,
+                     prompt_tokens_details={"cached_tokens": 40}, completion_tokens_details={"reasoning_tokens": 20})
+
+        def respond(_payload):
+            self.assertTrue(release.wait(timeout=10))
+            return {"model": "m", "usage": usage}
+
+        def race():
+            start.wait(timeout=10)
+            return provider.request("agent", "m", [], [], [])
+
+        with patch.object(provider, "post", side_effect=respond) as post, ThreadPoolExecutor(6) as pool:
+            futures = [pool.submit(race) for _ in range(6)]
+            try:
+                rejected = list(islice(as_completed(futures, timeout=5), 4))
+                for future in rejected:
+                    with self.assertRaisesRegex(Interrupted, "budget_exhausted"):
+                        future.result()
+                self.assertEqual(provider.remaining, 0)
+                self.assertEqual(provider.peak_reserved, cap)
+            finally:
+                release.set()
+            for future in set(futures) - set(rejected):
+                self.assertEqual(future.result()["model"], "m")
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(provider.remaining, cap - 2 * D("0.003600"))
+            provider.request("agent", "m", [], [], [])
+            self.assertEqual(provider.remaining, cap - 3 * D("0.003600"))
+
     def test_reservation_and_disjoint_buckets(self):
         rates = {k:D(v) for k,v in json.loads((ROOT/"prices.json").read_text())["inr_per_million"].items()}
         provider = Provider("test", D("50"), rates, time.monotonic()+60)
@@ -334,6 +374,10 @@ class ProvenanceTests(unittest.TestCase):
                 report = json.loads((out/"report.json").read_bytes())
                 self.assertEqual(report["runs"][0]["cases"][0]["findings"], [])
                 self.assertEqual(report["status"], "HOLD / FAIL")
+                footer = comment.split("<summary>Comparison provenance</summary>")[1]
+                base, head = (report["provenance"][side] for side in ("main", "PR"))
+                for key in ("commit_sha", "agent_model", "judge_model", "dataset_sha256", "prompt_sha256", "prices_sha256"):
+                    self.assertIn(f"| <code>{base[key]}</code> | <code>{head[key]}</code> |", footer)
 
     def test_revisions_and_dataset_drift(self):
         with scratch() as temp:

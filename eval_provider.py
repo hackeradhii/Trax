@@ -1,6 +1,7 @@
 """Sarvam Token Factory transport and INR usage accounting for the text-only spike."""
 import http.client
 import json
+import threading
 import time
 from decimal import Decimal as D
 
@@ -46,6 +47,7 @@ class Provider:
         self.cap = cap
         self.remaining = cap
         self.peak_reserved = D(0)
+        self._budget_lock = threading.Lock()
         self.rates = rates
         self.deadline = deadline
 
@@ -75,10 +77,11 @@ class Provider:
         limit = GRADER_MAX_TOKENS if role == "grader" else MAX_TOKENS
         reserve = ((CONTEXT_WINDOW - limit) * self.rates["input"] +
                    limit * self.rates["output"]) / 1_000_000
-        if reserve > self.remaining:
-            raise Interrupted("budget_exhausted")
-        self.remaining -= reserve
-        self.peak_reserved = max(self.peak_reserved, self.cap - self.remaining)
+        with self._budget_lock:
+            if reserve > self.remaining:
+                raise Interrupted("budget_exhausted")
+            self.remaining -= reserve
+            self.peak_reserved = max(self.peak_reserved, self.cap - self.remaining)
         request = dict(model=model, messages=messages, max_tokens=limit,
                        reasoning_effort=REASONING_EFFORT, stream=False)
         if tools:
@@ -91,9 +94,10 @@ class Provider:
             inspect_usage(raw.get("usage"))
         item = normalize_usage(raw.get("usage"), role)
         usage.append(item)
-        self.remaining += reserve - billed(item, self.rates)
-        if raw.get("model") != model or self.remaining < 0:
-            raise Interrupted("provider_error")
+        with self._budget_lock:
+            self.remaining += reserve - billed(item, self.rates)
+            if raw.get("model") != model or self.remaining < 0:
+                raise Interrupted("provider_error")
         return raw
 
     def probe(self, model, inspect_usage):

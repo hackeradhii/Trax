@@ -157,11 +157,19 @@ def markdown(report):
     if quality:
         lines += ["", "| Pair | Revision | Faithfulness | Groundedness | Task completion |",
                   "|---|---|---:|---:|---:|", *["| " + row + " |" for row in quality]]
+    footer = ["", "<details><summary>Comparison provenance</summary>", "",
+              "| Input | Base | Head |", "|---|---|---|"]
+    base = report["provenance"]["main"]
+    for label, field in (("Commit", "commit_sha"), ("Agent model", "agent_model"),
+                         ("Grader model", "judge_model"), ("Evaluated dataset SHA-256", "dataset_sha256"),
+                         ("Prompt SHA-256", "prompt_sha256"), ("Rates SHA-256", "prices_sha256")):
+        footer.append(f"| {label} | {safe(base[field])} | {safe(candidate[field])} |")
+    footer.extend(["", "</details>"])
     if evidence:
         lines += ["", "| Pair | Revision | Scenario | Rule ID | Failure type | Evidence | Recorded trace |",
                   "|---|---|---|---|---|---|---|"]
         # GitHub limits comment size. The JSON artifact retains every finding.
-        remaining = 58000 - len("\n".join(lines).encode())
+        remaining = 58000 - len("\n".join(lines + footer).encode())
         for index, row in enumerate(evidence):
             remaining -= len(row.encode()) + 5
             if remaining < 0:
@@ -176,4 +184,4 @@ def markdown(report):
             lines.append(f"Suggested workflow cap INR {cal['suggested_cap_inr']}.")
         else:
             lines.append("The 2× figure falls outside the verified reservation and budget limits. Cap selection remains open.")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + footer) + "\n"

@@ -1,7 +1,11 @@
 name: Agent evaluation
 on:
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 
@@ -23,9 +27,6 @@ jobs:
     name: Evaluate paired scenarios
     outputs:
       review_context: ${{ steps.persist.outputs.review_context }}
-    concurrency:
-      group: agent-eval-${{ github.event.pull_request.head.sha }}
-      cancel-in-progress: false
     needs: contracts
     if: ${{ always() }}
     runs-on: ubuntu-latest

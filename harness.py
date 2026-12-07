@@ -184,6 +184,13 @@ def run(args, variants, rates, provider):
     def save():
         atomic(args.out / "report.json", json.dumps(report, indent=2))
         atomic(args.out / "comment.md", markdown(report))
+
+    def incomplete(reason, prefix):
+        report["notice"] = ("Budget exhausted — evaluation incomplete"
+                            if reason == "budget_exhausted" else prefix + reason)
+        save()
+        return 1
+
     save()
     probe_cost = D(0)
     if args.calibrate:
@@ -193,9 +200,7 @@ def run(args, variants, rates, provider):
         try:
             item = provider.probe(variants[0][1]["agent_model"], capture)
         except Interrupted as exc:
-            report["notice"] = "Calibration stopped during usage inspection: " + str(exc)
-            save()
-            return 1
+            return incomplete(str(exc), "Calibration stopped during usage inspection: ")
         probe_cost = billed(item, rates)
         report["usage_probe"] = dict(buckets=item, cost_inr=str(probe_cost))
         save()
@@ -229,9 +234,7 @@ def run(args, variants, rates, provider):
                         costs[case["id"]] = (cost, sum(u["role"] == "agent" for u in trace["usage"]))
                 checkpoint()
                 if trace["run_status"] == "INCOMPLETE":
-                    report["notice"] = "Evaluation incomplete: " + trace["stop_reason"]
-                    save()
-                    return 1
+                    return incomplete(trace["stop_reason"], "Evaluation incomplete: ")
                 if side == "PR" and entry["findings"]:
                     blocked = True
             totals.append(D(record["agent_inr"]))
