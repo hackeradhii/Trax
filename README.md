@@ -7,6 +7,7 @@
   <a href="#quickstart">Quickstart</a> ·
   <a href="#merge-rules">Merge rules</a> ·
   <a href="#live-results">Live results</a> ·
+  <a href="#hosted-merge-proof">Hosted proof</a> ·
   <a href="#github-actions">GitHub Actions</a>
 </p>
 
@@ -108,4 +109,14 @@ In the output directory, `report.json` holds the traces, findings, commit and in
 
 When ambiguity is the only outstanding finding, a reviewer with write access who is independent of the PR author can inspect the trace and submit the exact `Trax approve …` or `Trax reject …` line for that commit in the corresponding PR review. Rerun **Agent regression gate** to apply the decision without another model call. [Review handling](ci_review.py)
 
-**Hosted verification is pending.** The results above come from local replay and live Sarvam calibration. A screenshot of a real PR blocked by the required GitHub check is still outstanding.
+## Hosted merge proof
+
+GitHub blocked [demo PR #2](https://github.com/hackeradhii/Trax/pull/2) at commit `c100888`. The contract tests passed. The required **Agent regression gate** failed after the evaluator ran 30 cases against each prompt. The candidate passed **21/30** cases versus **16/30** on `main` (+16.67 percentage points). Agent serving cost rose **0.85%**. Both aggregate metrics were within their limits. [Bot comment](https://github.com/hackeradhii/Trax/pull/2#issuecomment-7473147188) · [Required check](https://github.com/hackeradhii/Trax/actions/runs/47758211699/job/146429373701)
+
+![GitHub Actions bot comment showing HOLD / FAIL, both pass counts, and the accuracy and cost changes](docs/evidence/pr-2-evaluation.png)
+
+The `split_remainder` case passed on `main`. On the candidate, the grader marked the reply about order #8515 as a **groundedness failure**. Other candidate cases also had findings. On order #8492, both prompts looked up the order and escalated it without attempting a refund. The run took **8 minutes** and recorded **₹3.891094** in agent and grader usage at the pinned rates.
+
+![Candidate evidence row for split_remainder with the groundedness rule and quality_fail finding](docs/evidence/pr-2-finding.png)
+
+![GitHub Actions run for PR 2 showing successful contract tests, failed paired scenarios, and the failed Agent regression gate](docs/evidence/pr-2-checks.png)
