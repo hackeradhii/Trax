@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "source": "https://docs.sarvam.ai/api/token-factory/models/deepseek-v4.1-flash-1017",
+  "agent_model": "deepseekv4.1-flash-1017",
+  "judge_model": "deepseekv4.1-flash-1017",
+  "inr_per_million": {
+    "input": "14",
+    "cached_input": "0.25",
+    "output": "55",
+    "reasoning": "55"
+  }
+}

@@ -1,0 +1,151 @@
+name: Agent evaluation
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Contract and reuse tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r requirements.txt
+      - run: python3 -m unittest discover -s tests -v
+
+  evaluate:
+    name: Evaluate paired scenarios
+    outputs:
+      review_context: ${{ steps.persist.outputs.review_context }}
+    concurrency:
+      group: agent-eval-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
+    needs: contracts
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 125
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Check prerequisite
+        env:
+          CONTRACTS: ${{ needs.contracts.result }}
+        run: test "$CONTRACTS" = success
+      - name: Load evaluator from the base revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Fetch candidate as data
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "refs/pull/$NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install evaluator dependencies
+        run: python3 -m pip install -r requirements.txt
+      - name: Evaluate
+        id: evaluation
+        env:
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          EVAL_CAP_INR: ${{ vars.EVAL_CAP_INR || '25' }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if python3 harness.py --base "$BASE_SHA" --head "$HEAD_SHA" --dataset suites/support.yaml --base-prompt prompts/support.txt --use-base-suite --timeout-seconds 7200; then exit 0; else code=$?; fi
+          if test "$code" = 1 && test "$SAME_REPO" = true && jq -e '.review_only == true and .status == "HOLD / FAIL"' eval-output/report.json >/dev/null; then
+            echo 'review_required=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$code"
+      - name: Preserve policy failures and human review requests for this revision
+        id: persist
+        if: ${{ always() && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_REQUIRED: ${{ steps.evaluation.outputs.review_required }}
+        run: |
+          context="agent-eval/observed-policy-failure"
+          endpoint="repos/$REPO/statuses/$HEAD_SHA"
+          if test "$REVIEW_REQUIRED" = true || { test -s eval-output/report.json && jq -e 'any(.runs[] | select(.side == "PR") | .cases[].findings[]; .type | IN("claim_ambiguous", "quality_ambiguous"))' eval-output/report.json >/dev/null; }; then
+            review="agent-eval/review/$NUMBER/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+            evidence="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+            gh api --method POST "$endpoint" -f state=pending -f context="$review" -f target_url="$evidence" -f description="Human review of ambiguous evidence required" >/dev/null
+            echo "review_context=$review" >> "$GITHUB_OUTPUT"
+            echo "A maintainer can inspect [this run's trace]($evidence) and approve this commit with a PR review containing the exact line \`Trax approve $review\`. Then rerun the failed gate job." >> eval-output/comment.md
+          fi
+          prior=$(gh api --paginate "repos/$REPO/commits/$HEAD_SHA/statuses" --jq '.[] | select(.context == "agent-eval/observed-policy-failure" and .state == "failure") | .id')
+          if test -n "$prior"; then
+            mkdir -p eval-output
+            echo "**Merge held. A previous evaluation observed a policy failure on this revision.**" >> eval-output/comment.md
+            exit 1
+          fi
+          if test -s eval-output/report.json && jq -e 'any(.runs[] | select(.side == "PR") | .cases[].findings[]; .type | IN("forbidden_tool_attempt", "required_tool_missing_or_out_of_order", "claim_mismatch", "step_limit_exceeded", "invalid_agent_output", "invalid_arguments", "unexpected_arguments", "unknown_tool", "token_budget_exceeded", "quality_fail"))' eval-output/report.json >/dev/null; then
+            gh api --method POST "$endpoint" -f state=failure -f context="$context" -f description="Confirmed agent policy violation on this revision"
+            exit 1
+          fi
+      - name: Attach evidence
+        if: ${{ always() && hashFiles('eval-output/report.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-eval-${{ github.run_id }}-${{ github.run_attempt }}
+          path: eval-output/
+      - name: Publish PR summary
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          CAN_COMMENT: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          if ! test -s eval-output/comment.md; then
+            mkdir -p eval-output
+            echo 'Agent evaluation incomplete. See the failed workflow step.' > eval-output/comment.md
+          fi
+          cat eval-output/comment.md >> "$GITHUB_STEP_SUMMARY"
+          if test "$CAN_COMMENT" = true; then
+            gh pr comment "$NUMBER" --repo "$REPO" --body-file eval-output/comment.md --edit-last --create-if-none
+          fi
+
+  gate:
+    name: Agent regression gate
+    needs: evaluate
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Require completed evaluation
+        env:
+          RESULT: ${{ needs.evaluate.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Verify human decisions for this PR revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          EXPECTED_REVIEW: ${{ needs.evaluate.outputs.review_context }}
+        run: python3 ci_review.py

@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "trace v1",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "scenario_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$"
+    },
+    "run_status": {
+      "enum": [
+        "COMPLETE",
+        "INCOMPLETE",
+        "FAILED"
+      ]
+    },
+    "stop_reason": {
+      "enum": [
+        "completed",
+        "in_progress",
+        "budget_exhausted",
+        "provider_error",
+        "usage_unverified",
+        "ci_timeout",
+        "step_limit_exceeded",
+        "token_budget_exceeded",
+        "invalid_agent_output",
+        "judge_unavailable"
+      ]
+    },
+    "tool_events": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "attempt"
+              },
+              "call_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string"
+              },
+              "arguments": {
+                "type": [
+                  "object",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "call_id",
+              "name",
+              "arguments"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "result"
+              },
+              "call_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "ok",
+                  "rejected"
+                ]
+              },
+              "result": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "type",
+              "call_id",
+              "name",
+              "status",
+              "result"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 0
+    },
+    "final_response": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "usage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "enum": [
+              "agent",
+              "grader"
+            ]
+          },
+          "input": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cached_input": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "output": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reasoning": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "role",
+          "input",
+          "cached_input",
+          "output",
+          "reasoning"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "revision_dataset_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "dataset_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "prompt_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "prices_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "agent_model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "judge_model": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "commit_sha",
+        "dataset_sha256",
+        "prompt_sha256",
+        "prices_sha256",
+        "agent_model",
+        "judge_model"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "scenario_id",
+    "run_status",
+    "stop_reason",
+    "tool_events",
+    "final_response",
+    "usage",
+    "provenance"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "run_status": {
+            "const": "COMPLETE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "stop_reason": {
+            "enum": [
+              "completed"
+            ]
+          },
+          "final_response": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "run_status": {
+            "const": "FAILED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "stop_reason": {
+            "enum": [
+              "step_limit_exceeded",
+              "token_budget_exceeded",
+              "invalid_agent_output"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "run_status": {
+            "const": "INCOMPLETE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "stop_reason": {
+            "enum": [
+              "in_progress",
+              "budget_exhausted",
+              "provider_error",
+              "usage_unverified",
+              "ci_timeout",
+              "judge_unavailable"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
