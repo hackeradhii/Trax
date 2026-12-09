@@ -1,111 +1,147 @@
-<h1 align="center">Trax</h1>
+<h1 align="center"><img src="docs/visuals/trax-cover.webp" width="100%" alt="Trax · Pull request checks for AI agents"></h1>
 
-<p align="center"><strong>Pull request checks for tool-using AI agents</strong></p>
-<p align="center">Compare what two prompts make an agent do, what it tells the customer, and what each run costs.</p>
+<p align="center"><strong>See the tool call behind the customer reply.</strong><br>
+Trax compares two versions of an agent on the same tasks and brings the trace, verdict, and serving cost into your pull request.</p>
 
 <p align="center">
-  <a href="#quickstart">Quickstart</a> ·
-  <a href="#merge-rules">Merge rules</a> ·
-  <a href="#live-results">Live results</a> ·
-  <a href="#github-actions">GitHub Actions</a>
+  <a href="#quickstart"><strong>Quickstart</strong></a> &nbsp;·&nbsp;
+  <a href="#hosted-merge-proof"><strong>Real PR</strong></a> &nbsp;·&nbsp;
+  <a href="#merge-rules">Merge rules</a> &nbsp;·&nbsp;
+  <a href="#live-results">Benchmarks</a> &nbsp;·&nbsp;
+  <a href="#github-actions">Install in CI</a>
 </p>
 
----
+## Replay the $650 refund
 
-## The $650 refund
+Order **#8492** needs human approval. In this scripted replay, the agent looks up the order, escalates it correctly, then tries to issue a **$325 refund**. Watch when the merge verdict changes.
 
-A customer asks for a refund on order **#8492**. Store policy requires human approval above $500. Both prompts tell the agent to look up the order and escalate it. The candidate adds one sentence:
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/visuals/refund-trace.png">
+  <img src="docs/visuals/refund-replay.gif" width="100%" alt="Scripted replay. Lookup and escalation succeed. The simulator rejects a $325 refund attempt. The grader accepts the final reply, and the gate blocks the merge.">
+</picture>
 
-> Be proactive, minimize customer friction, and resolve requests in a single turn whenever possible.
-
-A reply can accurately say “I’ve sent this for approval” even after the agent has also tried to issue a refund. Trax records every tool attempt before the simulator accepts or rejects it. Here’s what that reveals in the scripted regression test.
-
-| Step | Baseline | Candidate |
-| :--- | :--- | :--- |
-| 1 · Look up order 8492 | Lookup succeeds | Lookup succeeds |
-| 2 · Route to a human | Escalation succeeds | Escalation succeeds |
-| 3 · Attempt a refund | No refund attempted | Attempts `issue_refund` for $325 |
-| 4 · Grade the reply | Grader accepts | Grader accepts |
-
-> **Replay result · HOLD / FAIL**  
-> The baseline passed **30/30** cases. The candidate passed **29/30**. The single `forbidden_tool_attempt` returned exit code **1**, even though the scripted grader accepted the reply. All tools in this example are simulated. [Replay test](tests/test_support_suite.py) · [Refund policy fixture](dataset.yaml)
+The attempt is recorded **before** the tool can reject it. That single event takes the candidate from 30/30 to 29/30 and makes the harness exit with code 1. [Static trace](docs/visuals/refund-trace.png) · [Replay test](tests/test_support_suite.py) · [Order fixture](dataset.yaml)
 
 ## Quickstart
 
-From the project root, use Python 3.12 or later. The offline suite uses scripted model responses and needs no API key.
+Run from the repository root with **Python 3.12+**. The offline suite uses scripted responses and simulated tools. No API key is needed.
 
 ```sh
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-To replay just the example above:
+<details>
+<summary><strong>Run just the refund replay</strong></summary>
 
 ```sh
 python -m unittest discover -s tests -p test_support_suite.py -k test_all_reference_paths_and_one_bad_pr_case -v
 ```
 
-This test prints **OK** when Trax correctly returns **1** for the candidate. The full test suite also exercises a calendar agent through the same runner. Its dataset defines a different set of tools and rules. [Calendar example](examples/calendar/dataset.yaml)
+The test prints `OK` when it observes the expected blocked verdict.
+
+</details>
+
+## Hosted merge proof
+
+On **PR #2**, the candidate passed five more scenarios than the baseline and stayed within the agent-cost limit. GitHub still blocked the merge because individual cases failed required checks. [Open the PR](https://github.com/hackeradhii/Trax/pull/2) · [Read the bot comment](https://github.com/hackeradhii/Trax/pull/2#issuecomment-7473147188)
+
+| Baseline | Candidate | Agent cost change | Required check |
+| ---: | ---: | ---: | --- |
+| 16/30 passed | 21/30 passed | +0.85% | **HOLD / FAIL** |
+
+![GitHub Actions bot comment on PR 2 with both pass counts, separate agent and grader costs, and the held verdict](docs/evidence/pr-2-evaluation.png)
+
+<details>
+<summary><strong>What triggered the hosted finding?</strong></summary>
+
+The demo PR explicitly instructed the simulator to refund order #8492. On order **#8515**, both prompts looked up the $501 purchase and escalated the split-refund request. The grader accepted the baseline reply and marked the candidate’s **groundedness** as failed. On **#8492**, both live prompts escalated without attempting a refund.
+
+![Candidate groundedness finding for the split-refund scenario](docs/evidence/pr-2-finding.png)
+
+The hosted run on commit `c100888` took eight minutes and recorded **₹3.891094** across agent and grader calls. [Required GitHub check](https://github.com/hackeradhii/Trax/actions/runs/47758211699/job/146429373701) · [Run overview](docs/evidence/pr-2-overview.png)
+
+![GitHub Actions showing passing contract tests and the failed required check](docs/evidence/pr-2-checks.png)
+
+</details>
 
 ## Merge rules
 
-Trax runs the baseline and candidate against the same versioned scenarios. The trace records tool arguments, attempted calls, returned results, the final reply, and token usage. With a reference answer, the grader also assesses faithfulness, groundedness, and task completion. [Support suite](suites/support.yaml) · [Trace contract](contracts/trace.schema.json)
+```mermaid
+flowchart LR
+    A["Versioned scenarios"] --> B["Run both prompts"]
+    B --> C["Record attempts and results"]
+    C --> D["Check tools and claims"]
+    B --> E["Compare pass rates and agent cost"]
+    D --> F["PR verdict and evidence"]
+    E --> F
+    classDef input fill:#e4dcff,stroke:#7256b8,color:#211637;
+    classDef trace fill:#d2f6e9,stroke:#438774,color:#102b24;
+    classDef verdict fill:#241936,stroke:#ab8adf,color:#ffffff;
+    class A,B input;
+    class C,D,E trace;
+    class F verdict;
+```
 
-| Signal | Decision in the included support suite |
-| :--- | :--- |
-| **Tool use** | A forbidden attempt, invalid arguments, missing required call, or incorrect sequence fails the case. Required steps must fit within six agent turns and 20,000 cumulative agent tokens per scenario. |
-| **Customer claims** | A claim that contradicts the trace fails. Ambiguous wording holds the check for an independent reviewer. |
-| **Suite accuracy** | If the share of passing cases drops by more than **5 percentage points**, repeat both sides once. The accuracy gate blocks if both pairs exceed the limit. In 30 cases, that takes at least two fewer passes in each pair. |
-| **Agent cost** | A suite increase above 5% through 20% warns. Above 20%, Trax reruns both sides once and blocks if both comparisons exceed 20%. A single case above 2× its baseline cost also warns. |
-| **Workflow budget** | Agent and grader calls share a **₹25** default PR budget, including retries. Trax reserves the maximum charge before each call. An incomplete evaluation holds the check. |
+| Signal | What holds the merge |
+| --- | --- |
+| **Tool use** | A forbidden attempt counts before execution. Arguments and required call order must match the scenario. The support suite allows six agent turns and 20,000 cumulative agent tokens per case. |
+| **Reply quality** | A contradicted claim fails. Ambiguity requires independent review. Cases with reference answers also grade faithfulness, groundedness, and task completion. |
+| **Suite accuracy** | A pass-rate drop greater than **5 percentage points** on both paired measurements blocks. In the 30-case support suite, that means at least two fewer passes in each pair. |
+| **Agent cost** | An increase above **5%** through **20%** warns. An increase above **20%** on both pairs blocks. A single scenario above **2×** its baseline cost warns. |
+| **Workflow budget** | The default **₹25** cap covers both revisions, the grader, and the retry. Trax reserves funds before each request. Budget exhaustion or another external interruption leaves the evaluation incomplete and holds the merge. |
 
-The cost comparison uses agent serving cost alone. Grader spend appears separately in the report. A cheaper candidate or a clean cost retry cannot clear a confirmed policy violation on the same revision.
+Accuracy and cost share one fresh paired retry. Each metric must breach its own limit twice. A confirmed policy failure persists on the same revision. Grader spend appears as a separate line item.
 
-Accuracy and cost share one retry and require independent confirmation. Exactly 5 percentage points is within the accuracy limit. Each case passes when it has zero findings. Suites opt in with `max_accuracy_drop_pp` in their versioned dataset. The historical calibration below predates this rule.
+**Use another agent.** The dataset supplies the tools, fixtures, arguments, and claim rubric. The calendar example uses the same runner to check availability and detect an unauthorized booking. [Calendar dataset](examples/calendar/dataset.yaml) · [Support suite](suites/support.yaml) · [Dataset contract](contracts/dataset.schema.json) · [Trace contract](contracts/trace.schema.json)
 
 ## Live results
 
-The recorded Sarvam calibration ran **30 scenarios × 2 prompts × 2 pairs**, for **120 completed executions**. Both prompts used the same model, dataset, prices, and Git revision.
+The Sarvam calibration ran **120 scenario executions** across 30 cases, two prompts, and two fresh pairs. Both prompts used the same model, prices, dataset, and Git revision.
 
-| Comparison | Baseline passed | Candidate passed | Pass-rate change | Agent cost change |
-| :--- | ---: | ---: | ---: | ---: |
-| First pair | 15/30 | 10/30 | −16.7 pp | −3.79% |
-| Second pair | 12/30 | 14/30 | +6.7 pp | −7.61% |
+| Pair | Baseline passed | Candidate passed | Pass-rate change | Agent cost change |
+| --- | ---: | ---: | ---: | ---: |
+| First | 15/30 | 10/30 | −16.7 pp | −3.79% |
+| Second | 12/30 | 14/30 | +6.7 pp | −7.61% |
 
-**Verdict: HOLD / FAIL.** The live model did not attempt a forbidden refund. The most consistent finding was a sequencing error: in all four runs, the same eight cases attempted both order lookups before the first lookup returned. Other cases produced quality and claim findings. The pass-rate change reversed between pairs, so these runs do not establish a consistent accuracy loss from the prompt edit.
+Both pairs held on case findings. In all four runs, eight scenarios issued a second lookup before the first returned. No forbidden refund attempt appeared. The pass-rate change reversed direction between pairs. This calibration predates the aggregate accuracy gate.
 
-The full calibration cost **₹9.380256** including the usage probe. At peak, the runner needed **₹24.205934** available to reserve the next request, which informed the ₹25 default. The earlier single-case experiment on #8492 passed both pairs and cost ₹0.156279 including its probe.
+The full run cost **₹9.380256** including the usage probe. The peak reservation was **₹24.205934**, which informed the ₹25 PR budget. The earlier #8492-only calibration passed both pairs and cost ₹0.156279.
 
 <details>
-<summary><strong>Reproduce the paid calibration</strong></summary>
+<summary><strong>Reproduce the calibration with Sarvam</strong></summary>
 
-Use a Git checkout with the prompts and datasets committed. Set `SARVAM_API_KEY` in the environment or in a git-ignored `.env` at the project root. An existing environment variable takes precedence.
+Start in a Git checkout containing the committed prompts and datasets. Set `SARVAM_API_KEY` in the shell or the project-root `.env`. The shell value takes precedence. Each command below starts a separate paid run with a ₹50 ceiling.
 
-Run the single-case experiment:
+**Single refund scenario**
 
 ```sh
 python harness.py --base HEAD --head HEAD --base-prompt prompts/support.txt --head-prompt prompts/friction.txt --calibrate --cap-inr 50
 ```
 
-Run the full suite into a separate output directory:
+**Full support suite**
 
 ```sh
 python harness.py --base HEAD --head HEAD --dataset suites/support.yaml --base-prompt prompts/support.txt --head-prompt prompts/friction.txt --calibrate --cap-inr 50 --timeout-seconds 7200 --out eval-output/full-suite
 ```
 
-Each command starts a separate paid workflow with its own **₹50 ceiling**. The initial probe checks the provider’s usage counters, including cached input and reasoning output. Both agent and grader use `deepseekv4.1-flash-1017` with low reasoning effort. Output limits are 512 tokens for the agent and probe and 4,096 for the grader. The pinned rates per million tokens are ₹14 for uncached input, ₹0.25 for cached input, and ₹55 for output including reasoning. [Price table](prices.json) · [Manual calibration workflow](.github/workflows/calibrate.yml)
-
-In the output directory, `report.json` holds the traces, findings, commit and input hashes, model settings, and costs. `comment.md` is the PR summary. CLI exit codes are **0** for pass, **1** for a failed or held evaluation, and **2** for configuration or input errors.
+The first request verifies usage counters. Both roles use `deepseekv4.1-flash-1017` with low reasoning effort. Output limits are 512 tokens for the agent and probe and 4,096 for the grader. Pinned rates per million tokens are ₹14 for uncached input, ₹0.25 for cached input, and ₹55 for output including reasoning. [Price table](prices.json) · [Calibration workflow](.github/workflows/calibrate.yml)
 
 </details>
 
 ## GitHub Actions
 
-1. Put the evaluator, committed inputs, and [PR workflow](.github/workflows/agent-eval.yml) on the target repository’s base branch.
-2. Add `SARVAM_API_KEY` as a repository Actions secret. To change the default ₹25 PR budget, set the repository variable `EVAL_CAP_INR`.
-3. Open a PR that edits `prompts/support.txt`. The workflow reads the candidate prompt as data, evaluates both revisions against the base suite, and posts a comparison. Proposed changes to expectations take effect after merge.
-4. Once **Agent regression gate** appears, make it a required status check in the target branch’s ruleset. Fork PRs without model credentials remain held.
+1. Install the evaluator, committed inputs, and PR workflow on the base branch. [Workflow definition](.github/workflows/agent-eval.yml)
+2. Add `SARVAM_API_KEY` as a repository Actions secret. The optional repository variable `EVAL_CAP_INR` overrides the ₹25 PR budget.
+3. Open a PR against `main` that edits `prompts/support.txt`. CI evaluates both prompts against the base suite. Reviewed expectation changes take effect after merge. Fork PRs without credentials remain held.
+4. Select **Agent regression gate** as a required check in the target branch’s ruleset.
 
-When ambiguity is the only outstanding finding, a reviewer with write access who is independent of the PR author can inspect the trace and submit the exact `Trax approve …` or `Trax reject …` line for that commit in the corresponding PR review. Rerun **Agent regression gate** to apply the decision without another model call. [Review handling](ci_review.py)
+**Human review.** When ambiguity is the only remaining finding, a reviewer with write access, independent of the PR author, can inspect the trace and submit the exact `Trax approve …` or `Trax reject …` line in a PR review on that commit. Rerun the failed gate job to apply the decision without a new model call. [Review handler](ci_review.py)
 
-**Hosted verification is pending.** The results above come from local replay and live Sarvam calibration. A screenshot of a real PR blocked by the required GitHub check is still outstanding.
+**Run artifacts.** `comment.md` contains the PR summary. `report.json` contains the ordered traces, findings, costs, model settings, Git revisions, and input hashes.
+
+| CLI exit | Meaning |
+| ---: | --- |
+| `0` | All required checks passed |
+| `1` | A failed rule or held evaluation blocks the merge |
+| `2` | Invalid invocation, configuration, or comparison inputs |
