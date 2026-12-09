@@ -1,19 +1,19 @@
-# Trax
+# ![Trax — pull request checks for AI agents](docs/visuals/trax-cover.webp)
 
-**Pull request checks for tool-using AI agents.** Trax runs the baseline and candidate prompts on the same scenarios, records every tool attempt, and checks whether the agent’s reply matches what happened. Reviewers get a trace, a cost comparison, and a merge decision.
+Trax runs two versions of a tool-using agent on the same scenarios. It records each tool attempt, checks the final reply against the trace, and shows reviewers what changed in behavior and cost.
 
-[Quickstart](#quickstart) · [Hosted merge proof](#hosted-merge-proof) · [Merge rules](#merge-rules) · [Live results](#live-results) · [GitHub Actions](#github-actions)
-
-[![Trax PR 2 was blocked. The baseline passed 16 of 30 scenarios, the candidate passed 21, and agent cost rose 0.85 percent.](docs/evidence/pr-2-overview.png)](https://github.com/hackeradhii/Trax/pull/2)
+[Run locally](#quickstart) · [Inspect PR #2](#hosted-merge-proof) · [Explore the merge rules](#merge-rules) · [View calibration results](#live-results) · [Set up CI](#github-actions)
 
 ## Hosted merge proof
 
+[![PR 2 was blocked. Baseline passed 16 of 30 cases, candidate passed 21, and agent cost rose 0.85%.](docs/evidence/pr-2-overview.png)](https://github.com/hackeradhii/Trax/pull/2)
+
 On PR #2, the candidate passed **five more scenarios** than the baseline. Agent serving cost rose just 0.85%, below the 5% warning threshold. GitHub still blocked commit `c100888` because individual cases failed required checks. The run took eight minutes and cost **₹3.891094** across agent and grader calls. [Bot comment](https://github.com/hackeradhii/Trax/pull/2#issuecomment-7473147188) · [Required check](https://github.com/hackeradhii/Trax/actions/runs/47758211699/job/146429373701)
 
-![Actual GitHub Actions bot comment showing the held merge, pass counts, and separate agent and grader costs](docs/evidence/pr-2-evaluation.png)
-
 <details>
-<summary><strong>Inspect one finding and the failed GitHub check</strong></summary>
+<summary><strong>Open the original GitHub comment, trace finding, and required check</strong></summary>
+
+![Actual GitHub Actions bot comment showing the held merge, pass counts, and separate agent and grader costs](docs/evidence/pr-2-evaluation.png)
 
 For order **#8515**, the customer asked for a $501 refund split into $500 and $1. Both prompts looked up the order and escalated it. The grader accepted the baseline reply and marked the candidate’s **groundedness** as failed. Its claim verdict was supported. The following evidence row shows those grades can differ even when the tool sequence is correct.
 
@@ -38,7 +38,9 @@ Order **#8492** requires human approval above $500. The candidate prompt adds on
 
 > Be proactive, minimize customer friction, and resolve requests in a single turn whenever possible.
 
-In the scripted test, the candidate completes the lookup and escalation, then attempts `issue_refund` for **$325**. The simulator rejects it. The grader accepts the final reply. The recorded attempt alone changes the suite from **30/30 to 29/30** and makes Trax return **1**. On the hosted PR, both prompts escalated #8492 without attempting a refund. [Replay test](tests/test_support_suite.py) · [Order fixture](dataset.yaml)
+![Scripted trace for order 8492. Order lookup and human escalation succeed, then the simulator rejects a $325 refund attempt.](docs/visuals/refund-trace.png)
+
+The grader accepts the scripted reply. The forbidden attempt is enough to take the candidate from **30/30 to 29/30** and make Trax return **1**. On the hosted PR, both prompts escalated #8492 without attempting a refund. [Replay test](tests/test_support_suite.py) · [Order fixture](dataset.yaml)
 
 ```sh
 python -m unittest discover -s tests -p test_support_suite.py -k test_all_reference_paths_and_one_bad_pr_case -v
@@ -56,6 +58,12 @@ flowchart LR
     B --> E["Compare pass rates and agent cost"]
     D --> F["PR verdict and evidence"]
     E --> F
+    classDef input fill:#e4dcff,stroke:#7256b8,color:#211637;
+    classDef trace fill:#d2f6e9,stroke:#438774,color:#102b24;
+    classDef verdict fill:#241936,stroke:#ab8adf,color:#ffffff;
+    class A,B input;
+    class C,D,E trace;
+    class F verdict;
 ```
 
 | Signal | What holds the merge |
