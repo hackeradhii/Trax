@@ -4,14 +4,23 @@
 Trax compares two versions of an agent on the same tasks and brings the trace, verdict, and serving cost into your pull request.</p>
 
 <p align="center">
-  <a href="#quickstart"><strong>Quickstart</strong></a> &nbsp;·&nbsp;
-  <a href="#hosted-merge-proof"><strong>Real PR</strong></a> &nbsp;·&nbsp;
-  <a href="#merge-rules">Merge rules</a> &nbsp;·&nbsp;
-  <a href="#live-results">Benchmarks</a> &nbsp;·&nbsp;
-  <a href="#github-actions">Install in CI</a>
+  <a href="#demos"><strong>▶ Watch the replay</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/hackeradhii/Trax/pull/2#issuecomment-7473147188"><strong>View the GitHub demo ↗</strong></a> &nbsp;·&nbsp;
+  <a href="#installation">Install</a> &nbsp;·&nbsp;
+  <a href="#setup">Set up Trax</a>
 </p>
 
-## Replay the $650 refund
+## Tech stack
+
+![Python 3.12+ runs the harness and offline tests. YAML and JSON Schema define scenarios and validate traces. Sarvam AI powers agent and grader inference. GitHub Actions runs the PR checks.](docs/visuals/tech-stack.png)
+
+[Python dependencies](requirements.txt) · [Scenario dataset](suites/support.yaml) · [Trace schema](contracts/trace.schema.json) · [Model and pricing](prices.json) · [CI workflow](.github/workflows/agent-eval.yml)
+
+## Demos
+
+**Hosted demo** · Inspect the [real bot comment on PR #2](https://github.com/hackeradhii/Trax/pull/2#issuecomment-7473147188), or jump to the [screenshots and results](#hosted-merge-proof).
+
+**Animated demo** · Replay the $650 refund below.
 
 Order **#8492** needs human approval. In this scripted replay, the agent looks up the order, escalates it correctly, then tries to issue a **$325 refund**. Watch when the merge verdict changes.
 
@@ -22,9 +31,24 @@ Order **#8492** needs human approval. In this scripted replay, the agent looks u
 
 The attempt is recorded **before** the tool can reject it. That single event takes the candidate from 30/30 to 29/30 and makes the harness exit with code 1. [Static trace](docs/visuals/refund-trace.png) · [Replay test](tests/test_support_suite.py) · [Order fixture](dataset.yaml)
 
-## Quickstart
+## Installation
 
-Run from the repository root with **Python 3.12+**. The offline suite uses scripted responses and simulated tools. No API key is needed.
+Use Git and Python 3.12 or newer. From a fresh terminal, clone the repository and create a virtual environment.
+
+```sh
+git clone https://github.com/hackeradhii/Trax.git
+cd Trax
+python -m venv .venv
+```
+
+Activate the environment in your shell.
+
+| Shell | Command |
+| --- | --- |
+| Windows PowerShell | `.\.venv\Scripts\Activate.ps1` |
+| macOS or Linux (bash/zsh) | `source .venv/bin/activate` |
+
+Install the pinned dependencies and run the offline suite. These tests use simulated tools and need no API key.
 
 ```sh
 python -m pip install -r requirements.txt
@@ -41,6 +65,21 @@ python -m unittest discover -s tests -p test_support_suite.py -k test_all_refere
 The test prints `OK` when it observes the expected blocked verdict.
 
 </details>
+
+## Setup
+
+| Where you run Trax | What to configure |
+| --- | --- |
+| **Locally with Sarvam** | Create a git-ignored `.env` beside `harness.py`. Add `SARVAM_API_KEY=your_key_here` and replace the placeholder locally. An existing shell variable takes precedence. |
+| **On pull requests** | Add `SARVAM_API_KEY` as a repository Actions secret. The workflow defaults to a ₹25 cap per PR run. Set the optional `EVAL_CAP_INR` repository variable to override it. [Enable the required check](#github-actions) |
+
+With the key configured, this **paid one-case comparison** runs the two included prompts on order #8492, with a ₹25 ceiling. It reads both prompt files from the committed revision.
+
+```sh
+python harness.py --base HEAD --head HEAD --base-prompt prompts/support.txt --head-prompt prompts/friction.txt --cap-inr 25
+```
+
+Read `eval-output/comment.md` for the verdict and `eval-output/report.json` for the trace. For the full 30-case calibration and its measured spend, see [live results](#live-results).
 
 ## Hosted merge proof
 
